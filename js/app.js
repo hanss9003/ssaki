@@ -15,7 +15,8 @@ const sess = {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const MASTER = 4;             // 마스터 티어 번호
-const ROUND_TIME = 180000;   // 한 라운드 3분
+const ROUND_TIME = 40000;    // 한 판 제한 시간 (40초)
+const fmtTime = ms => { const t = Math.ceil(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 let db;
 let me = null;
@@ -542,7 +543,8 @@ function sendProgress(n) {
   if (progressTimer) return;
   progressTimer = setTimeout(() => {
     progressTimer = null;
-    if (play && play.mode === 'battle') db.set(`matches/${play.mid}/progress/${me}`, play.pendingProgress).catch(() => {});
+    // 대전 기록(matches)과 다른 곳에 저장: 같은 곳에 쓰면 Firebase가 진행 중인 승패 저장을 취소함
+    if (play && play.mode === 'battle') db.set(`progress/${play.mid}/${me}`, play.pendingProgress).catch(() => {});
   }, 500);
 }
 
@@ -557,9 +559,10 @@ async function enterMatch(mid) {
   await db.onDisconnectSet(`matches/${mid}/left/${me}`, true);
 
   const unsub = db.on('matches/' + mid, m => onMatch(m));
+  const unsubP = db.on('progress/' + mid, v => { if (play && play.mid === mid) { play.progress = v || {}; if (play.match) updateOppProgress(play.match); } });
   const iv = setInterval(battleTick, 250);
   leaveHooks.push(() => {
-    unsub(); clearInterval(iv);
+    unsub(); unsubP(); clearInterval(iv);
     db.cancelDisconnect(`matches/${mid}/left/${me}`).catch(() => {});
   });
   renderBattleButtons();
@@ -569,13 +572,12 @@ const oppOf = m => (m.p1 === me ? m.p2 : m.p1);
 
 function renderBattleHead(m) {
   const opp = oppOf(m);
-  const dots = id => `<span class="dots">${[0, 1].map(i => `<i class="${(m.wins?.[id] || 0) > i ? 'on' : ''}"></i>`).join('')}</span>`;
   const tb = id => tierBadge(m.tiers?.[id] ?? 0, true);
   $('#play-head').innerHTML = `
     <div class="vs">
-      <div class="vs-side"><span class="vs-name">${esc(m.names?.[me])}</span>${tb(me)}${dots(me)}</div>
-      <div class="vs-mid"><div class="vs-round">${m.round}라운드 (3판 2선승)</div><div class="vs-timer" id="vs-timer">3:00</div></div>
-      <div class="vs-side right">${dots(opp)}${tb(opp)}<span class="vs-name">${esc(m.names?.[opp])}</span></div>
+      <div class="vs-side"><span class="vs-name">${esc(m.names?.[me])}</span>${tb(me)}</div>
+      <div class="vs-mid"><div class="vs-round">한 판 승부 · 먼저 맞히면 승리</div><div class="vs-timer" id="vs-timer">${fmtTime(ROUND_TIME)}</div></div>
+      <div class="vs-side right">${tb(opp)}<span class="vs-name">${esc(m.names?.[opp])}</span></div>
     </div>
     <div class="opp-progress" id="opp-progress"></div>
     <button class="btn danger" id="btn-forfeit">기권</button>`;
@@ -586,7 +588,7 @@ function renderBattleHead(m) {
 function updateOppProgress(m) {
   const el = $('#opp-progress');
   if (!el) return;
-  const n = m.progress?.[oppOf(m)];
+  const n = play?.progress?.[oppOf(m)];
   el.textContent = n != null ? `상대: 쌓기나무 ${n}개 쌓는 중` : '';
 }
 
@@ -624,7 +626,7 @@ function onMatch(m) {
     $('#problem-views').innerHTML = '';
     $('#problem-q').innerHTML = '곧 문제가 나와요!';
     setFeedback('');
-    db.set(`matches/${play.mid}/progress/${me}`, 0).catch(() => {});
+    db.set(`progress/${play.mid}/${me}`, 0).catch(() => {});
   }
 }
 
@@ -658,11 +660,11 @@ function battleTick() {
     } else if (!m.ready?.[opp]) {
       head = `<div class="ov-title">상대를 기다리는 중...</div>`;
     }
-    ov.innerHTML = `${head}<p>${m.round}라운드가 곧 시작돼요</p><div class="big-num">${sec}</div>`;
+    ov.innerHTML = `${head}<p>곧 시작해요! 먼저 맞히는 사람이 이겨요</p><div class="big-num">${sec}</div>`;
     ov.hidden = false;
     const sb0 = $('#b-submit');
     if (sb0) { sb0.disabled = true; sb0.textContent = '제출하기'; }
-    $('#vs-timer') && ($('#vs-timer').textContent = '3:00');
+    $('#vs-timer') && ($('#vs-timer').textContent = fmtTime(ROUND_TIME));
     return;
   }
 
@@ -679,9 +681,9 @@ function battleTick() {
   if (t) {
     const s = Math.ceil(left / 1000);
     t.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    t.classList.toggle('hurry', s <= 30);
+    t.classList.toggle('hurry', s <= 10);
   }
-  if (left <= 0) finishRound(m.round, 'draw');
+  if (left <= 0 && play.drawAsked !== m.round) { play.drawAsked = m.round; finishRound(m.round, 'draw'); }
 
   const sb = $('#b-submit');
   if (sb) {
@@ -691,26 +693,31 @@ function battleTick() {
   }
 }
 
-function finishRound(r, winner) {
-  return db.transaction('matches/' + play.mid, m => {
-    if (!m) return m;
-    if (m.state !== 'playing' || m.round !== r || m.roundResult?.['r' + r]) return;
-    const now = db.now();
-    m.roundResult = m.roundResult || {};
-    m.roundResult['r' + r] = winner;
-    m.wins = m.wins || {};
-    if (winner !== 'draw') m.wins[winner] = (m.wins[winner] || 0) + 1;
-    const a = m.wins[m.p1] || 0, b = m.wins[m.p2] || 0;
-    if (a >= 2 || b >= 2 || r >= 3) {
+// 한 판 승부: 먼저 맞힌 사람이 바로 승리, 시간이 끝나면 무승부
+// 저장이 취소되거나 실패하면 잠시 뒤 다시 시도
+async function finishRound(r, winner, tries = 0) {
+  const mid = play?.mid;
+  if (!mid) return;
+  let res = null;
+  try {
+    res = await db.transaction('matches/' + mid, m => {
+      if (!m) return m;
+      if (m.state !== 'playing' || m.round !== r || m.roundResult?.['r' + r]) return;
+      m.roundResult = m.roundResult || {};
+      m.roundResult['r' + r] = winner;
+      m.wins = m.wins || {};
+      if (winner !== 'draw') m.wins[winner] = (m.wins[winner] || 0) + 1;
       m.state = 'done';
-      m.winner = a > b ? m.p1 : b > a ? m.p2 : 'draw';
-      m.endedAt = now;
-    } else {
-      m.round = r + 1;
-      m.roundStart = now + 4500;
-    }
-    return m;
-  }).catch(console.error);
+      m.winner = winner;
+      m.endedAt = db.now();
+      return m;
+    });
+  } catch (e) { console.warn('결과 저장 다시 시도', e); }
+  if (res && res.committed) return;
+  setTimeout(() => {
+    const m = play?.match;
+    if (tries < 8 && play && play.mid === mid && m && m.state === 'playing' && !m.roundResult?.['r' + r]) finishRound(r, winner, tries + 1);
+  }, 400);
 }
 
 function submitBattle() {
@@ -731,16 +738,26 @@ function submitBattle() {
   }
 }
 
-function finishMatchForfeit(winner) {
-  return db.transaction('matches/' + play.mid, m => {
-    if (!m) return m;
-    if (m.state !== 'playing') return;
-    m.state = 'done';
-    m.winner = winner;
-    m.forfeit = winner === m.p1 ? m.p2 : m.p1;
-    m.endedAt = db.now();
-    return m;
-  }).catch(console.error);
+async function finishMatchForfeit(winner, tries = 0) {
+  const mid = play?.mid;
+  if (!mid) return;
+  let res = null;
+  try {
+    res = await db.transaction('matches/' + mid, m => {
+      if (!m) return m;
+      if (m.state !== 'playing') return;
+      m.state = 'done';
+      m.winner = winner;
+      m.forfeit = winner === m.p1 ? m.p2 : m.p1;
+      m.endedAt = db.now();
+      return m;
+    });
+  } catch (e) { console.warn('기권 저장 다시 시도', e); }
+  if (res && res.committed) return;
+  if (tries < 8 && play && play.mid === mid && play.match?.state === 'playing') {
+    await new Promise(r => setTimeout(r, 400));
+    return finishMatchForfeit(winner, tries + 1);
+  }
 }
 
 async function forfeit() {
@@ -799,10 +816,9 @@ async function endBattle(m) {
     else if (t1 < t0) pts += `<p>${TIERS[t1].name}(으)로 내려갔어요. ${tierBadge(t1)}</p>`;
     else pts += `<p>지금 티어: ${tierBadge(t1, true)}</p>`;
   }
-  const score = `${m.wins?.[me] || 0} : ${m.wins?.[opp] || 0}`;
   const face = m.winner === 'draw' ? buddy('sky', 'wink', 100) : m.winner === me ? buddy('lemon', 'cool', 110) : buddy('pink', 'sad', 100);
   const party = m.winner === me ? confetti(50) : '';
-  const again = await modal(`${party}${face}<h2>${title}</h2><p>${line}</p><p class="muted">라운드 ${score}</p>${pts}`,
+  const again = await modal(`${party}${face}<h2>${title}</h2><p>${line}</p>${pts}`,
     [{ label: '로비로', value: false }, { label: '한 번 더 대전', cls: 'primary', value: true }]);
   play = null;
   if (again) startQueue(); else goLobby();
@@ -920,6 +936,7 @@ $('#t-clean').onclick = async () => {
   if (n) await db.update('matches', upd);
   await db.remove('queue');
   await db.remove('matchFor');
+  await db.remove('progress');
   toast(`6시간이 지난 대전 기록 ${n}개를 정리했어요.`);
   loadMatches();
 };
