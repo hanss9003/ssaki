@@ -141,3 +141,14 @@ export function checkAnswer(puzzle, built) {
   const countOk = n === puzzle.count;
   return { ok: eq.top && eq.front && eq.side && countOk, countOk, n, detail: eq };
 }
+
+// 개수 맞히기 문제: 고정 그림에서 모든 줄의 맨 위가 보이는 모양만 고름
+export function generateCountPuzzle(levelKey, rand, isVisible) {
+  let last = null;
+  for (let i = 0; i < 300; i++) {
+    const p = generatePuzzle(levelKey, rand, 'count');
+    last = p;
+    if (!isVisible || isVisible(p.heights)) return p;
+  }
+  return last;
+}

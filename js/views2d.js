@@ -54,6 +54,11 @@ export function viewsHtml(heights) {
     + card('옆', 'v-side', gridSvg(columnsToGrid(v.side, n), 'side'), '오른쪽 옆');
 }
 
+export function topViewHtml(heights) {
+  const v = getViews(heights, false);
+  return card('위에서 본 모양', 'v-top', gridSvg(v.top, 'top'), '아래가 앞');
+}
+
 export function layersHtml(heights) {
   const layers = getLayers(heights, false);
   return layers.map((g, i) => card(`${i + 1}층`, 'v-layer', gridSvg(g, 'l' + Math.min(4, i + 1)))).join('');

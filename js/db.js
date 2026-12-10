@@ -36,7 +36,9 @@ async function firebaseDB() {
     remove: p => d.remove(r(p)),
     newKey: () => d.push(r('keys')).key,
     async transaction(p, fn) {
-      const res = await d.runTransaction(r(p), cur => fn(cur));
+      // applyLocally:false — 서버에서 확정되기 전의 값은 화면에 알리지 않음
+      // (두 학생이 동시에 제출했을 때 둘 다 '승리'로 보이는 문제 방지)
+      const res = await d.runTransaction(r(p), cur => fn(cur), { applyLocally: false });
       return { committed: res.committed, value: res.snapshot.val() };
     },
     on(p, cb) { return d.onValue(r(p), s => cb(s.val())); },

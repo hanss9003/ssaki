@@ -3,6 +3,47 @@
 import * as THREE from '../lib/three.module.min.js';
 import { emptyGrid } from './puzzle.js';
 
+// 개수 맞히기 문제에서 쓰는 고정 시점 (교과서 그림처럼 한 방향에서 봄)
+export const FIXED_VIEW = { theta: 0.6, phi: 0.6 };
+const viewRadius = n => n * 1.75 + 2.2;
+const viewTargetY = n => (n <= 3 ? 0.6 : 0.8);
+export function fixedCameraPos(n) {
+  const r = viewRadius(n), { theta, phi } = FIXED_VIEW;
+  return new THREE.Vector3(r * Math.sin(theta) * Math.cos(phi), viewTargetY(n) + r * Math.sin(phi), r * Math.cos(theta) * Math.cos(phi));
+}
+
+// 고정 시점에서 모든 줄의 맨 위 쌓기나무 윗면이 보이는지 확인
+// (보여야 그림과 위에서 본 모양만으로 개수를 하나로 정할 수 있음)
+export function columnTopsVisible(heights) {
+  const n = heights.length, o = (n - 1) / 2;
+  const cam = fixedCameraPos(n);
+  const boxes = [];
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) for (let y = 0; y < heights[z][x]; y++) {
+    boxes.push({ x, z, y, box: new THREE.Box3(new THREE.Vector3(x - o - 0.5, y, z - o - 0.5), new THREE.Vector3(x - o + 0.5, y + 1, z - o + 0.5)) });
+  }
+  const ray = new THREE.Ray(), hitPt = new THREE.Vector3();
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const h = heights[z][x];
+    if (!h) continue;
+    let seen = 0;
+    for (const [dx, dz] of [[0, 0], [-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) {
+      const p = new THREE.Vector3(x - o + dx, h, z - o + dz);
+      ray.origin.copy(cam); ray.direction.copy(p).sub(cam).normalize();
+      const dist = p.distanceTo(cam);
+      let best = Infinity, who = null;
+      for (const b of boxes) {
+        if (ray.intersectBox(b.box, hitPt)) {
+          const d = hitPt.distanceTo(cam);
+          if (d < best) { best = d; who = b; }
+        }
+      }
+      if (who && who.x === x && who.z === z && who.y === h - 1 && Math.abs(best - dist) < 0.02) seen++;
+    }
+    if (seen < 3) return false;
+  }
+  return true;
+}
+
 export class Builder3D {
   constructor(container, { size = 5, maxH = 4, onChange = () => {} } = {}) {
     this.container = container;
@@ -12,6 +53,7 @@ export class Builder3D {
     this.heights = emptyGrid(size, size);
     this.eraseMode = false;
     this.locked = false;
+    this.frozen = false; // true: 돌리기·쌓기 모두 막음 (개수 맞히기 그림)
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
@@ -205,7 +247,7 @@ export class Builder3D {
 
   showGhost(p, erase) {
     this.ghost.visible = false;
-    if (p && !this.locked) {
+    if (p && !this.locked && !this.frozen) {
       if (erase && p.remove) {
         const h = this.heights[p.remove.z][p.remove.x];
         if (h > 0) {
@@ -232,6 +274,7 @@ export class Builder3D {
     let down = null;
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('pointerdown', e => {
+      if (this.frozen) return;
       down = { x: e.clientX, y: e.clientY, button: e.button, theta: this.theta, phi: this.phi, moved: false };
       el.setPointerCapture(e.pointerId);
     });
@@ -264,6 +307,7 @@ export class Builder3D {
     el.addEventListener('pointerleave', () => { this.ghost.visible = false; this.needsRender = true; });
     el.addEventListener('wheel', e => {
       e.preventDefault();
+      if (this.frozen) return;
       this.radius = Math.max(this.size * 1.1, Math.min(this.size * 3.5, this.radius + Math.sign(e.deltaY) * 0.8));
       this.updateCamera();
     }, { passive: false });
@@ -278,6 +322,16 @@ export class Builder3D {
     );
     this.camera.lookAt(target);
     this.needsRender = true;
+  }
+
+  // 고정 시점으로 바로 맞추기
+  setFixedView() {
+    this.anim = null;
+    this.theta = FIXED_VIEW.theta;
+    this.phi = FIXED_VIEW.phi;
+    this.radius = viewRadius(this.size);
+    this.target.set(0, viewTargetY(this.size), 0);
+    this.updateCamera();
   }
 
   // 정해진 방향으로 돌리기: 'front' | 'side' | 'top' | 'default'

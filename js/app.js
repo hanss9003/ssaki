@@ -1,8 +1,8 @@
 import { initDB, sha256 } from './db.js';
 import { GAME_TITLE } from './config.js';
-import { generatePuzzle, checkAnswer, LEVELS, makeRng, countBlocks, getLayers } from './puzzle.js';
-import { viewsHtml, layersHtml, numbersHtml } from './views2d.js';
-import { Builder3D } from './builder3d.js';
+import { generatePuzzle, generateCountPuzzle, checkAnswer, LEVELS, makeRng, countBlocks, getLayers } from './puzzle.js';
+import { viewsHtml, layersHtml, numbersHtml, topViewHtml } from './views2d.js';
+import { Builder3D, columnTopsVisible } from './builder3d.js';
 import { TIERS, POINTS, tierBadge, nextTierInfo, tierOfStudent, rankOfStudent, tierRuleText, studentBadge, matchTier, isPlaced, gamesOf, PLACEMENT_GAMES } from './tiers.js';
 import { buddy, buddyStack, menuArt, confetti, tierIcon } from './art.js';
 
@@ -47,8 +47,9 @@ function modal(html, buttons = [{ label: '확인', cls: 'primary', value: true }
   return new Promise(resolve => {
     $('#modal-box').innerHTML = html + `<div class="modal-actions">${buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-i="${i}">${b.label}</button>`).join('')}</div>`;
     $('#modal').hidden = false;
+    modal.resolve = v => { modal.resolve = null; resolve(v); };
     $('#modal-box').querySelectorAll('.modal-actions button').forEach(btn => {
-      btn.onclick = () => { $('#modal').hidden = true; resolve(buttons[+btn.dataset.i].value); };
+      btn.onclick = () => { $('#modal').hidden = true; modal.resolve && modal.resolve(buttons[+btn.dataset.i].value); };
     });
   });
 }
@@ -128,37 +129,55 @@ function logout() {
 }
 
 /* ---------- 로그인 ---------- */
-let pickId = null;
-function goLogin() { show('login'); pickId = null; $('#pin-form').hidden = true; renderLogin(); }
-function renderLogin() {
-  const list = sortedStudents();
-  $('#name-grid').innerHTML = list.length
-    ? list.map(s => `<button data-id="${s.id}" class="${s.id === pickId ? 'on' : ''}">${esc(s.name)}</button>`).join('')
-    : `<p class="muted" style="grid-column:1/-1">아직 등록된 학생이 없어요. 선생님 화면에서 학생 명단을 먼저 등록해 주세요.</p>`;
-  $('#name-grid').querySelectorAll('button').forEach(b => b.onclick = () => {
-    pickId = b.dataset.id;
-    renderLogin();
-    $('#pin-form').hidden = false;
-    $('#pin-name').textContent = students[pickId].name;
-    $('#pin-input').value = '';
-    $('#pin-msg').textContent = '';
-    $('#pin-input').focus();
-  });
+// 아이디 + 비밀번호로 로그인. 여러 번 틀리면 잠시 입력을 막음
+const normId = v => String(v || '').trim().toLowerCase();
+const LOCK_KEY = 'ssaki-login-fail';
+function failInfo() { try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || { n: 0, until: 0 }; } catch { return { n: 0, until: 0 }; } }
+function saveFail(f) { try { localStorage.setItem(LOCK_KEY, JSON.stringify(f)); } catch {} }
+let lockTimer = null;
+function goLogin() {
+  show('login');
+  $('#login-id').value = '';
+  $('#login-pw').value = '';
+  $('#login-msg').textContent = Object.keys(students).length ? '' : '아직 등록된 학생이 없어요. 선생님 화면에서 학생 명단을 먼저 등록해 주세요.';
+  renderLogin();
+  setTimeout(() => $('#login-id').focus(), 50);
 }
-$('#pin-form').addEventListener('submit', async e => {
+function renderLogin() {
+  clearInterval(lockTimer);
+  const tick = () => {
+    const left = Math.ceil((failInfo().until - Date.now()) / 1000);
+    const locked = left > 0;
+    $('#login-btn').disabled = locked;
+    if (locked) $('#login-msg').textContent = `비밀번호를 여러 번 틀렸어요. ${left}초 뒤에 다시 해 보세요.`;
+    else if ($('#login-btn').dataset.wasLocked) { $('#login-msg').textContent = ''; }
+    $('#login-btn').dataset.wasLocked = locked ? '1' : '';
+    if (!locked) clearInterval(lockTimer);
+  };
+  tick();
+  lockTimer = setInterval(tick, 500);
+}
+$('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
-  if (!pickId) return;
-  const pin = $('#pin-input').value.trim();
-  const hash = await sha256(pickId + ':' + pin);
-  if (students[pickId] && hash === students[pickId].pinHash) {
-    me = pickId;
+  const f = failInfo();
+  if (f.until > Date.now()) return;
+  const lid = normId($('#login-id').value), pw = $('#login-pw').value.trim();
+  if (!lid || !pw) { $('#login-msg').textContent = '아이디와 비밀번호를 모두 입력하세요.'; return; }
+  const found = Object.entries(students).find(([, s]) => normId(s.loginId) === lid);
+  if (found && (await sha256(found[0] + ':' + pw)) === found[1].pinHash) {
+    saveFail({ n: 0, until: 0 });
+    me = found[0];
     sess.set('ssaki-me', me);
     goLobby();
-  } else {
-    $('#pin-msg').textContent = '비밀번호가 맞지 않아요. 다시 입력해 주세요.';
-    $('#pin-input').value = '';
-    $('#pin-input').focus();
+    return;
   }
+  f.n = (f.n || 0) + 1;
+  if (f.n >= 5) { f.until = Date.now() + 30000; f.n = 0; }
+  saveFail(f);
+  $('#login-msg').textContent = '아이디 또는 비밀번호가 맞지 않아요.';
+  $('#login-pw').value = '';
+  $('#login-pw').focus();
+  renderLogin();
 });
 $('#btn-logout').onclick = logout;
 $('#go-home').onclick = () => {
@@ -199,7 +218,23 @@ function renderLobby() {
   $('#rec-practice').textContent = s.practice || 0;
 }
 $('#btn-practice').onclick = () => { show('practice-setup'); updateSetupHelp(); };
-$('#btn-battle').onclick = () => startQueue();
+$('#btn-battle').onclick = async () => {
+  const mode = await modal(`<h2 style="font-size:28px">어떤 대전을 할까요?</h2>
+    <p class="muted">같은 대전을 고른 친구와 연결돼요.</p>
+    <div class="mode-pick">
+      <button class="mode-btn" data-mode="build"><b>쌓기 대전</b><small>위·앞·옆 모양을 보고 먼저 쌓기</small></button>
+      <button class="mode-btn" data-mode="count"><b>개수 대전</b><small>쌓기나무가 모두 몇 개인지 먼저 맞히기</small></button>
+    </div>`, [{ label: '취소', value: null }]);
+  if (mode) startQueue(mode);
+};
+// 대전 종류 고르기 창의 버튼
+document.addEventListener('click', e => {
+  const b = e.target.closest('.mode-btn');
+  if (!b) return;
+  $('#modal').hidden = true;
+  if (modal.resolve) modal.resolve(b.dataset.mode);
+});
+const MODE_NAME = { build: '쌓기 대전', count: '개수 대전' };
 $('#btn-ranking').onclick = () => { show('ranking'); renderRanking(); };
 $('#btn-ranking-back').onclick = () => goLobby();
 
@@ -245,6 +280,7 @@ function setupPlayScreen() {
   }
   builder.locked = false;
   builder.eraseMode = false;
+  setCountMode(false);
   $('#seg-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === 'add'));
   builder.clear();
   builder.look('default');
@@ -286,7 +322,7 @@ function onBuild(h) {
   renderNumpad();
   const n = countBlocks(h);
   $('#used-count').textContent = n;
-  if (play && play.mode === 'battle') sendProgress(n);
+  if (play && play.mode === 'battle' && play.match?.mode !== 'count') sendProgress(n);
 }
 
 function renderProblem(puzzle) {
@@ -417,13 +453,13 @@ async function showAnswer() {
 }
 
 /* ---------- 대전: 상대 찾기 ---------- */
-async function startQueue() {
+async function startQueue(mode = 'build') {
   show('queue');
   const myJoin = db.now();
   const myTier = matchTier(me, students);
   let done = false, added = false, takenAt = 0;
   $('#queue-sec').textContent = '0';
-  $('#queue-title').textContent = '상대를 찾고 있어요';
+  $('#queue-title').textContent = `${MODE_NAME[mode]} 상대를 찾고 있어요`;
 
   const finish = () => {
     done = true;
@@ -435,7 +471,7 @@ async function startQueue() {
 
   await db.onDisconnectRemove('queue/' + me);
   const unsubQ = db.on('queue', q => {
-    const n = Object.keys(q || {}).filter(id => id !== me).length;
+    const n = Object.entries(q || {}).filter(([id, e]) => id !== me && (e?.mode || 'build') === mode).length;
     $('#queue-count').textContent = n ? `지금 기다리는 친구 ${n}명` : '지금 기다리는 친구가 없어요. 친구가 대전하기를 누르면 바로 시작돼요.';
   });
   const unsubFor = db.on('matchFor/' + me, async mid => {
@@ -465,6 +501,7 @@ async function startQueue() {
       let best = null;
       for (const [id, e] of Object.entries(q)) {
         if (id === me) continue;
+        if ((e.mode || 'build') !== mode) continue; // 같은 대전 종류끼리만
         const w = Math.max(wait, now - (e.joinedAt || now));
         let allow = w >= 20000 ? 99 : w >= 10000 ? 1 : 0;
         // 마스터는 1명뿐이라 기다리지 않고 바로 다이아와 연결
@@ -475,7 +512,7 @@ async function startQueue() {
         if (!best || diff < best.diff || (diff === best.diff && e.joinedAt < best.e.joinedAt)) best = { id, e, diff };
       }
       if (best) { delete q[best.id]; delete q[me]; matched = best; }
-      else q[me] = { name: myData().name || '', tier: myTier, joinedAt: myJoin, seen: now };
+      else q[me] = { name: myData().name || '', tier: myTier, joinedAt: myJoin, seen: now, mode };
       return q;
     });
     if (done) return;
@@ -483,7 +520,7 @@ async function startQueue() {
     takenAt = 0;
     if (res.committed && matched) {
       finish();
-      const mid = await createMatch(matched, myTier);
+      const mid = await createMatch(matched, myTier, mode);
       enterMatch(mid);
     } else if (res.committed) {
       added = true;
@@ -511,7 +548,7 @@ function removeMeFromQueue() {
   }).catch(() => {});
 }
 
-async function createMatch(opp, myTier) {
+async function createMatch(opp, myTier, mode = 'build') {
   const mid = db.newKey();
   const now = db.now();
   const ot = opp.e.tier ?? 0;
@@ -524,6 +561,7 @@ async function createMatch(opp, myTier) {
     tiers: { [me]: myTier, [opp.id]: ot },
     seed: Math.floor(Math.random() * 1e9),
     level,
+    mode,
     createdAt: now,
     round: 1,
     roundStart: now + 5000,
@@ -549,7 +587,7 @@ function sendProgress(n) {
 }
 
 async function enterMatch(mid) {
-  play = { mode: 'battle', mid, round: 0, puzzle: null, cooldownUntil: 0, match: null, ended: false, enteredAt: db.now() };
+  play = { mode: 'battle', mid, round: 0, puzzle: null, cooldownUntil: 0, match: null, ended: false, enteredAt: db.now(), countDone: false };
   setupPlayScreen();
   $('#problem-q').innerHTML = '';
   $('#problem-views').innerHTML = '';
@@ -576,7 +614,7 @@ function renderBattleHead(m) {
   $('#play-head').innerHTML = `
     <div class="vs">
       <div class="vs-side"><span class="vs-name">${esc(m.names?.[me])}</span>${tb(me)}</div>
-      <div class="vs-mid"><div class="vs-round">한 판 승부 · 먼저 맞히면 승리</div><div class="vs-timer" id="vs-timer">${fmtTime(ROUND_TIME)}</div></div>
+      <div class="vs-mid"><div class="vs-round">${MODE_NAME[m.mode || 'build']} · 먼저 맞히면 승리</div><div class="vs-timer" id="vs-timer">${fmtTime(ROUND_TIME)}</div></div>
       <div class="vs-side right">${tb(opp)}<span class="vs-name">${esc(m.names?.[opp])}</span></div>
     </div>
     <div class="opp-progress" id="opp-progress"></div>
@@ -589,14 +627,22 @@ function updateOppProgress(m) {
   const el = $('#opp-progress');
   if (!el) return;
   const n = play?.progress?.[oppOf(m)];
-  el.textContent = n != null ? `상대: 쌓기나무 ${n}개 쌓는 중` : '';
+  if (m.mode === 'count') el.textContent = n ? `상대: ${n}번 제출함` : '';
+  else el.textContent = n != null ? `상대: 쌓기나무 ${n}개 쌓는 중` : '';
 }
 
-function renderBattleButtons() {
-  $('#foot-btns').innerHTML = `
-    <button class="btn" id="b-clear">모두 지우기</button>
-    <button class="btn primary big" id="b-submit">제출하기</button>`;
-  $('#b-clear').onclick = () => { if (!builder.locked) builder.clear(); };
+function renderBattleButtons(mode = 'build') {
+  if (mode === 'count') {
+    $('#foot-btns').innerHTML = `
+      <label class="answer-box">답 <input id="count-answer" type="number" inputmode="numeric" min="1" max="99" autocomplete="off"> 개</label>
+      <button class="btn primary big" id="b-submit">제출하기</button>`;
+    $('#count-answer').onkeydown = e => { if (e.key === 'Enter') submitBattle(); };
+  } else {
+    $('#foot-btns').innerHTML = `
+      <button class="btn" id="b-clear">모두 지우기</button>
+      <button class="btn primary big" id="b-submit">제출하기</button>`;
+    $('#b-clear').onclick = () => { if (!builder.locked) builder.clear(); };
+  }
   $('#b-submit').onclick = submitBattle;
 }
 
@@ -617,7 +663,12 @@ function onMatch(m) {
 
   if (m.round !== play.round) {
     play.round = m.round;
-    play.puzzle = generatePuzzle(m.level, makeRng(m.seed + m.round * 7919), 'views');
+    play.puzzle = m.mode === 'count'
+      ? generateCountPuzzle(m.level, makeRng(m.seed + m.round * 7919), columnTopsVisible)
+      : generatePuzzle(m.level, makeRng(m.seed + m.round * 7919), 'views');
+    play.attempts = 0;
+    setCountMode(m.mode === 'count');
+    renderBattleButtons(m.mode || 'build');
     play.cooldownUntil = 0;
     play.lastResult = m.round > 1 ? m.roundResult?.['r' + (m.round - 1)] : null;
     builder.setSize(play.puzzle.size);
@@ -671,9 +722,18 @@ function battleTick() {
   ov.hidden = true;
   if (play.shownRound !== m.round) {
     play.shownRound = m.round;
-    builder.locked = false;
-    renderProblem(play.puzzle);
-    setFeedback('세 방향에서 본 모양이 같아지도록 쌓고 제출하세요!');
+    if (m.mode === 'count') {
+      builder.setHeights(play.puzzle.heights);
+      builder.setFixedView();
+      builder.locked = true;
+      renderCountProblem(play.puzzle);
+      setFeedback('보이지 않는 쌓기나무까지 생각해서 개수를 입력하세요!');
+      setTimeout(() => $('#count-answer')?.focus(), 50);
+    } else {
+      builder.locked = false;
+      renderProblem(play.puzzle);
+      setFeedback('세 방향에서 본 모양이 같아지도록 쌓고 제출하세요!');
+    }
   }
 
   const left = Math.max(0, ROUND_TIME - (now - m.roundStart));
@@ -722,9 +782,11 @@ async function finishRound(r, winner, tries = 0) {
 
 function submitBattle() {
   const m = play?.match;
-  if (!m || m.state !== 'playing' || builder.locked) return;
+  if (!m || m.state !== 'playing') return;
   const now = db.now();
-  if (now < play.cooldownUntil) return;
+  if (now < play.cooldownUntil || now < m.roundStart) return;
+  if (m.mode === 'count') return submitCount(m, now);
+  if (builder.locked) return;
   const res = checkAnswer(play.puzzle, builder.heights);
   if (res.n === 0) { setFeedback('먼저 쌓기나무를 쌓아 보세요.', 'bad'); return; }
   if (res.ok) {
@@ -736,6 +798,41 @@ function submitBattle() {
     const why = res.countOk ? '모양이 달라요.' : `지금 ${res.n}개예요. ${play.puzzle.count}개로 쌓아야 해요.`;
     setFeedback('아직 아니에요! ' + why, 'bad');
   }
+}
+
+function submitCount(m, now) {
+  if (play.countDone) return;
+  const inp = $('#count-answer');
+  const v = parseInt(inp?.value, 10);
+  if (!v) { setFeedback('개수를 숫자로 입력하세요.', 'bad'); inp?.focus(); return; }
+  play.attempts = (play.attempts || 0) + 1;
+  db.set(`progress/${play.mid}/${me}`, play.attempts).catch(() => {});
+  if (v === play.puzzle.count) {
+    play.countDone = true;
+    inp.disabled = true;
+    setFeedback('정답! 결과를 확인하는 중...', 'good');
+    finishRound(play.round, me);
+  } else {
+    play.cooldownUntil = now + 3000;
+    setFeedback(`${v}개가 아니에요! 3초 뒤에 다시 낼 수 있어요.`, 'bad');
+    inp.value = '';
+    inp.focus();
+  }
+}
+
+// 개수 대전 화면으로 바꾸기 (3D 그림 고정, 쌓기 도구 숨김)
+function setCountMode(on) {
+  $('#scr-play').classList.toggle('count-mode', on);
+  builder.frozen = on;
+  $('.stage-hint').textContent = on
+    ? '이 그림은 돌릴 수 없어요. 뒤에 숨어 있는 쌓기나무도 생각해 보세요.'
+    : '클릭: 쌓기 · 오른쪽 클릭: 빼기 · 끌기: 돌려 보기 · 휠: 확대·축소';
+  setTimeout(() => builder.resize(), 0);
+}
+
+function renderCountProblem(puzzle) {
+  $('#problem-q').innerHTML = `쌓기나무로 쌓은 모양과 위에서 본 모양이에요. <b>쌓기나무는 모두 몇 개일까요?</b><div class="q-note">그림에서 보이지 않는 쌓기나무도 있을 수 있어요. 쌓기나무는 공중에 떠 있지 않아요.</div>`;
+  $('#problem-views').innerHTML = topViewHtml(puzzle.heights);
 }
 
 async function finishMatchForfeit(winner, tries = 0) {
@@ -788,6 +885,12 @@ async function applyResult(m, who = me) {
 async function endBattle(m) {
   if (play.ended) return;
   play.ended = true;
+  // 서버에 확정된 결과를 다시 읽어서 그걸로 승패를 정함
+  try {
+    const fresh = await db.get('matches/' + play.mid);
+    if (fresh) m = fresh;
+  } catch (e) { console.warn(e); }
+  if (m.state !== 'done' && m.state !== 'aborted') { play.ended = false; return; }
   builder.locked = true;
   $('#stage-overlay').hidden = true;
   db.cancelDisconnect(`matches/${play.mid}/left/${me}`).catch(() => {});
@@ -818,10 +921,12 @@ async function endBattle(m) {
   }
   const face = m.winner === 'draw' ? buddy('sky', 'wink', 100) : m.winner === me ? buddy('lemon', 'cool', 110) : buddy('pink', 'sad', 100);
   const party = m.winner === me ? confetti(50) : '';
-  const again = await modal(`${party}${face}<h2>${title}</h2><p>${line}</p>${pts}`,
+  const ansLine = m.mode === 'count' && play.puzzle ? `<p class="muted">정답: 쌓기나무 ${play.puzzle.count}개</p>` : '';
+  const again = await modal(`${party}${face}<h2>${title}</h2><p>${line}</p>${ansLine}${pts}`,
     [{ label: '로비로', value: false }, { label: '한 번 더 대전', cls: 'primary', value: true }]);
+  const lastMode = m.mode || 'build';
   play = null;
-  if (again) startQueue(); else goLobby();
+  if (again) startQueue(lastMode); else goLobby();
 }
 
 /* ---------- 선생님 화면 ---------- */
@@ -864,15 +969,18 @@ function renderTeacher() {
   $('#t-students').innerHTML = list.length ? list.map(s => {
     if (s.id === editingId) {
       return `<tr><td><input id="e-num" type="number" value="${s.num || ''}" style="width:60px"></td>
-        <td><input id="e-name" value="${esc(s.name)}"></td><td>${studentBadge(s.id, students, true)}</td>
+        <td><input id="e-name" value="${esc(s.name)}"></td>
+        <td><input id="e-lid" value="${esc(s.loginId || '')}" placeholder="아이디" autocapitalize="off"></td>
+        <td>${studentBadge(s.id, students, true)}</td>
         <td><input id="e-points" type="number" value="${s.points || 0}" style="width:70px"></td>
-        <td colspan="2"><input id="e-pin" inputmode="numeric" maxlength="4" placeholder="새 비밀번호(선택)" style="width:140px"></td>
+        <td colspan="2"><input id="e-pin" maxlength="12" placeholder="새 비밀번호(바꿀 때만)" style="width:150px"></td>
         <td><button class="btn small primary" id="e-save">저장</button> <button class="btn small" id="e-cancel">취소</button></td></tr>`;
     }
-    return `<tr><td>${s.num || ''}</td><td><b>${esc(s.name)}</b></td><td>${studentBadge(s.id, students, true)}</td><td>${s.points || 0}</td>
+    const lidCell = s.loginId ? esc(s.loginId) : '<span class="msg bad" style="margin:0">아이디 없음</span>';
+    return `<tr><td>${s.num || ''}</td><td><b>${esc(s.name)}</b></td><td>${lidCell}</td><td>${studentBadge(s.id, students, true)}</td><td>${s.points || 0}</td>
       <td>${s.wins || 0} / ${s.draws || 0} / ${s.losses || 0}</td><td>${s.practice || 0}</td>
       <td><button class="btn small" data-edit="${s.id}">수정</button> <button class="btn small danger" data-del="${s.id}">삭제</button></td></tr>`;
-  }).join('') : `<tr><td colspan="7" class="muted">아직 학생이 없어요. 아래에서 추가해 주세요.</td></tr>`;
+  }).join('') : `<tr><td colspan="8" class="muted">아직 학생이 없어요. 아래에서 추가해 주세요.</td></tr>`;
 
   $('#t-students').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editingId = b.dataset.edit; renderTeacher(); });
   $('#t-students').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
@@ -888,9 +996,13 @@ function renderTeacher() {
         num: parseInt($('#e-num').value, 10) || null,
         points: Math.max(0, parseInt($('#e-points').value, 10) || 0),
       };
+      const lid = normId($('#e-lid').value);
+      if (!ID_RE.test(lid)) { toast('아이디는 영어·숫자 2~20자로 입력해 주세요.'); return; }
+      if (Object.entries(students).some(([k, o]) => k !== id && normId(o.loginId) === lid)) { toast('다른 학생이 이미 쓰는 아이디예요.'); return; }
+      upd.loginId = lid;
       const pin = $('#e-pin').value.trim();
       if (pin) {
-        if (!/^\d{4}$/.test(pin)) { toast('비밀번호는 숫자 4자리로 입력해 주세요.'); return; }
+        if (!PW_RE.test(pin)) { toast('비밀번호는 띄어쓰기 없이 4~12자로 입력해 주세요.'); return; }
         upd.pinHash = await sha256(id + ':' + pin);
       }
       editingId = null;
@@ -901,22 +1013,31 @@ function renderTeacher() {
   loadMatches();
 }
 
+const ID_RE = /^[a-z0-9_.-]{2,20}$/;
+const PW_RE = /^\S{4,12}$/;
 $('#t-add-btn').onclick = async () => {
   const lines = $('#t-add-text').value.split('\n').map(l => l.trim()).filter(Boolean);
   const bad = [];
   let num = Math.max(0, ...Object.values(students).map(s => s.num || 0));
+  const used = new Set(Object.values(students).map(s => normId(s.loginId)).filter(Boolean));
   const upd = {};
   for (const line of lines) {
-    const m = line.match(/^(.+?)[\s,]+(\d{4})$/);
-    if (!m) { bad.push(line); continue; }
+    // 이름 아이디 비밀번호 (이름에 띄어쓰기가 있어도 마지막 두 칸을 아이디·비밀번호로 봄)
+    const parts = line.split(/[\s,]+/);
+    if (parts.length < 3) { bad.push([line, '이름 아이디 비밀번호 순서로 써 주세요']); continue; }
+    const pw = parts.pop(), lid = normId(parts.pop()), name = parts.join(' ');
+    if (!ID_RE.test(lid)) { bad.push([line, '아이디는 영어·숫자 2~20자']); continue; }
+    if (!PW_RE.test(pw)) { bad.push([line, '비밀번호는 띄어쓰기 없이 4~12자']); continue; }
+    if (used.has(lid)) { bad.push([line, '이미 있는 아이디']); continue; }
+    used.add(lid);
     const id = db.newKey();
-    upd[id] = { name: m[1].trim(), num: ++num, pinHash: await sha256(id + ':' + m[2]), points: 0, wins: 0, losses: 0, draws: 0, practice: 0 };
+    upd[id] = { name, loginId: lid, num: ++num, pinHash: await sha256(id + ':' + pw), points: 0, wins: 0, losses: 0, draws: 0, practice: 0 };
   }
   const n = Object.keys(upd).length;
   if (n) await db.update('students', upd);
-  $('#t-add-text').value = bad.join('\n');
+  $('#t-add-text').value = bad.map(b => b[0]).join('\n');
   $('#t-add-msg').className = 'msg ' + (bad.length ? 'bad' : 'good');
-  $('#t-add-msg').textContent = `${n}명 추가했어요.` + (bad.length ? ` 형식이 맞지 않는 줄 ${bad.length}개가 남아 있어요. (예: 김민준 1234)` : '');
+  $('#t-add-msg').innerHTML = `${n}명 추가했어요.` + (bad.length ? `<br>고쳐야 할 줄이 칸에 남아 있어요: ` + bad.map(b => `<b>${esc(b[0].split(/\s+/)[0])}</b>(${b[1]})`).join(', ') : '');
 };
 
 $('#t-reset-points').onclick = async () => {
@@ -961,7 +1082,7 @@ async function loadMatches() {
     let r = '진행 중';
     if (m.state === 'aborted') r = '취소';
     else if (m.state === 'done') r = m.winner === 'draw' ? '무승부' : `${name(m, m.winner)} 승 (${m.wins?.[m.p1] || 0}:${m.wins?.[m.p2] || 0})${m.forfeit ? ' · 기권' : ''}`;
-    return `<tr><td>${time}</td><td>${name(m, m.p1)} vs ${name(m, m.p2)}</td><td>${r}</td></tr>`;
+    return `<tr><td>${time}</td><td><span class="chip">${MODE_NAME[m.mode || 'build']}</span> ${name(m, m.p1)} vs ${name(m, m.p2)}</td><td>${r}</td></tr>`;
   }).join('') : `<tr><td colspan="3" class="muted">아직 대전 기록이 없어요.</td></tr>`;
 }
 

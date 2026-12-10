@@ -121,7 +121,7 @@ main { flex: 1; min-height: 0; position: relative; z-index: 1; }
 .buddy-stack { position: relative; }
 .buddy-stack .stack-item { position: absolute; }
 .buddy-stack .stack-item:nth-child(3) { animation: bob 3s ease-in-out infinite; }
-.login-title { font-size: 38px; margin: 6px 0 4px; color: #2f5a88; }
+.login-title { font-size: 32px; margin: 6px 0 4px; color: #2f5a88; }
 .name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 12px; margin: 20px 0; }
 .name-grid button {
   padding: 15px 8px; font-size: 21px; font-family: var(--round);
@@ -140,6 +140,13 @@ main { flex: 1; min-height: 0; position: relative; z-index: 1; }
 #pin-input { width: 150px; font-size: 26px; text-align: center; letter-spacing: 8px; padding: 8px; border: 3px solid var(--line); border-radius: 14px; }
 #pin-input:focus { outline: none; border-color: var(--blue); }
 .pin-form .msg { width: 100%; }
+.login-form { max-width: 380px; margin: 18px auto 0; background: rgba(255,255,255,.94); border: 3px solid #d6e7f6; border-radius: 24px; padding: 20px 22px; box-shadow: 0 6px 0 rgba(120,165,210,.25); display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.login-form label { display: flex; flex-direction: column; gap: 4px; font-family: var(--round); font-size: 17px; color: #2f5a88; }
+.login-form input { font-size: 20px; padding: 10px 12px; border: 3px solid var(--line); border-radius: 14px; font-family: inherit; }
+.login-form input:focus { outline: none; border-color: var(--blue); }
+.login-form .btn { margin-top: 4px; }
+.login-form .msg { margin: 0; min-height: 1.2em; text-align: center; }
+.t-add .msg { display: block; margin: 8px 0 0; line-height: 1.6; }
 .teacher-link { margin-top: 30px; background: rgba(255,255,255,.6) !important; }
 
 /* ---------- 로비 ---------- */
@@ -258,6 +265,22 @@ main { flex: 1; min-height: 0; position: relative; z-index: 1; }
 .feedback.good { color: var(--green); }
 .feedback.bad { color: var(--red); }
 .foot-btns { display: flex; gap: 8px; }
+
+/* 개수 대전 */
+.count-mode .stage-tools, .count-mode .numpad-wrap, .count-mode .count-box { display: none !important; }
+.count-mode .builder-canvas { cursor: default; }
+.count-mode .views .view svg { width: 150px; }
+.answer-box { display: flex; align-items: center; gap: 8px; font-family: var(--round); font-size: 22px; color: #2f5a88; }
+.answer-box input { width: 110px; font-size: 30px; font-family: var(--round); text-align: center; padding: 4px 8px; border: 3px solid #f5b15f; border-radius: 14px; background: #fff8ec; }
+.answer-box input:focus { outline: none; border-color: var(--orange-d); }
+.answer-box input:disabled { opacity: .6; }
+.mode-pick { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.mode-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 18px; border-radius: 18px; border: 3px solid; cursor: pointer; text-align: left; transition: transform .08s; }
+.mode-btn:hover { transform: translateY(-2px); }
+.mode-btn b { font-family: var(--round); font-weight: 400; font-size: 24px; }
+.mode-btn small { font-size: 14.5px; color: #4d5e73; }
+.mode-btn[data-mode="build"] { background: #e3f2ff; border-color: #7cbcf0; box-shadow: 0 5px 0 #7cbcf0; color: #1f4f80; }
+.mode-btn[data-mode="count"] { background: #fff0dc; border-color: #f5b15f; box-shadow: 0 5px 0 #f5b15f; color: #8a4d00; }
 
 /* 대전 머리 */
 .vs { flex: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; background: #fff; border: 3px solid #d6e7f6; border-radius: 20px; padding: 5px 14px; box-shadow: 0 4px 0 rgba(120,165,210,.22); }
