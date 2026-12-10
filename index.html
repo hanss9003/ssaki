@@ -45,13 +45,31 @@
     <div class="login-wrap">
       <div id="login-hero" class="login-hero"></div>
       <h1 class="login-title">쌓기나무 대전에 오신 걸 환영해요!</h1>
-      <p class="muted">선생님께 받은 아이디와 비밀번호를 입력하세요.</p>
+      <p class="muted" id="login-sub">내 아이디와 비밀번호를 입력하세요.</p>
       <form id="login-form" class="login-form" autocomplete="off">
         <label>아이디<input id="login-id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="아이디"></label>
         <label>비밀번호<input id="login-pw" type="password" autocomplete="off" placeholder="비밀번호"></label>
         <button class="btn primary big" type="submit" id="login-btn">들어가기</button>
         <div id="login-msg" class="msg bad"></div>
+        <button class="btn first-btn" type="button" id="btn-first">처음 왔어요 · 내 계정 만들기</button>
       </form>
+
+      <!-- 처음 온 학생: 계정 만들기 -->
+      <div id="signup" class="login-form signup" hidden>
+        <div class="signup-step" id="signup-pick">
+          <div class="signup-title">내 이름을 누르세요</div>
+          <div id="signup-names" class="signup-names"></div>
+        </div>
+        <form id="signup-form" hidden autocomplete="off">
+          <div class="signup-title"><b id="signup-name"></b>의 계정 만들기</div>
+          <label>아이디 <small>영어·숫자 2~20자 (예: minjun)</small><input id="su-id" type="text" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+          <label>비밀번호 <small>4~12자, 친구에게 알려 주지 마세요</small><input id="su-pw" type="password" autocomplete="new-password"></label>
+          <label>비밀번호 한 번 더<input id="su-pw2" type="password" autocomplete="new-password"></label>
+          <button class="btn primary big" type="submit">계정 만들고 들어가기</button>
+        </form>
+        <div id="signup-msg" class="msg bad"></div>
+        <button class="btn ghost small" type="button" id="btn-signup-back">로그인 화면으로</button>
+      </div>
       <button class="btn ghost small teacher-link" id="btn-teacher">선생님 화면</button>
     </div>
   </section>
@@ -67,6 +85,7 @@
         <div class="lobby-rank" id="lobby-rank"></div>
         <div class="progress" hidden><div id="lobby-bar"></div></div>
         <div class="lobby-next" id="lobby-next"></div>
+        <button class="btn small ghost pw-change" id="btn-pw-change">비밀번호 바꾸기</button>
         <dl class="record">
           <div><dt>승</dt><dd id="rec-win">0</dd></div>
           <div><dt>무</dt><dd id="rec-draw">0</dd></div>
@@ -209,8 +228,8 @@
         </table>
         <div class="t-add">
           <h3>학생 추가</h3>
-          <p class="muted">한 줄에 한 명씩 <b>이름 아이디 비밀번호</b>를 띄어 써 주세요. 아이디는 영어·숫자(대소문자 구분 없음), 비밀번호는 4~12자예요.<br>예) <code>김민준 minjun 7391</code></p>
-          <textarea id="t-add-text" rows="6" placeholder="김민준 minjun 7391&#10;이서연 seoyeon 2468"></textarea>
+          <p class="muted">한 줄에 한 명씩 <b>이름</b>만 쓰면 돼요. 아이디와 비밀번호는 학생이 처음 들어올 때 '처음 왔어요'에서 직접 만들어요.<br>선생님이 정해 주고 싶으면 <code>이름 아이디 비밀번호</code>로 써도 돼요. 예) <code>김민준</code> 또는 <code>김민준 minjun 7391</code></p>
+          <textarea id="t-add-text" rows="6" placeholder="김민준&#10;이서연&#10;박지호"></textarea>
           <button class="btn primary" id="t-add-btn">추가하기</button>
           <span id="t-add-msg" class="msg"></span>
         </div>

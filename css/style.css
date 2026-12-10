@@ -147,6 +147,22 @@ main { flex: 1; min-height: 0; position: relative; z-index: 1; }
 .login-form .btn { margin-top: 4px; }
 .login-form .msg { margin: 0; min-height: 1.2em; text-align: center; }
 .t-add .msg { display: block; margin: 8px 0 0; line-height: 1.6; }
+.first-btn { margin-top: 2px; background: #fff6dd !important; border-color: #f1cf7a !important; box-shadow: 0 4px 0 #e5b94f !important; color: #7a5a00 !important; }
+.signup { max-width: 460px; }
+.signup-title { font-family: var(--round); font-size: 20px; color: #2f5a88; text-align: center; margin-bottom: 4px; }
+.signup-title b { font-weight: 400; color: var(--orange-d); }
+.signup-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.signup-names button { padding: 12px 6px; font-size: 19px; font-family: var(--round); background: var(--wood); border: 3px solid var(--wood-d); border-radius: 14px; box-shadow: 0 4px 0 #c4832e; color: #5a3a10; cursor: pointer; }
+.signup-names button:hover { transform: translateY(-2px); }
+#signup-form { display: flex; flex-direction: column; gap: 10px; }
+.login-form label small { font-family: "Pretendard", sans-serif; font-size: 12px; color: var(--muted); }
+.signup .btn.ghost { align-self: center; }
+.pw-change { margin-top: 8px; }
+.pw-form { display: flex; flex-direction: column; gap: 10px; text-align: left; margin-top: 10px; }
+.pw-form label { display: flex; flex-direction: column; gap: 4px; font-family: var(--round); font-size: 16px; color: #2f5a88; }
+.pw-form label small { font-family: "Pretendard", sans-serif; font-size: 12px; color: var(--muted); }
+.pw-form input { font-size: 18px; padding: 8px 10px; border: 3px solid var(--line); border-radius: 12px; }
+.no-acc { color: #b07a00; background: #fff6dd; border-radius: 8px; padding: 2px 8px; font-size: 13px; font-weight: 700; }
 .teacher-link { margin-top: 30px; background: rgba(255,255,255,.6) !important; }
 
 /* ---------- 로비 ---------- */

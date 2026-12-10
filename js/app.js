@@ -137,6 +137,7 @@ function saveFail(f) { try { localStorage.setItem(LOCK_KEY, JSON.stringify(f)); 
 let lockTimer = null;
 function goLogin() {
   show('login');
+  showSignup(false);
   $('#login-id').value = '';
   $('#login-pw').value = '';
   $('#login-msg').textContent = Object.keys(students).length ? '' : '아직 등록된 학생이 없어요. 선생님 화면에서 학생 명단을 먼저 등록해 주세요.';
@@ -174,11 +175,84 @@ $('#login-form').addEventListener('submit', async e => {
   f.n = (f.n || 0) + 1;
   if (f.n >= 5) { f.until = Date.now() + 30000; f.n = 0; }
   saveFail(f);
-  $('#login-msg').textContent = '아이디 또는 비밀번호가 맞지 않아요.';
+  $('#login-msg').textContent = '아이디 또는 비밀번호가 맞지 않아요. 처음이라면 아래 \'처음 왔어요\'를 눌러 계정을 만드세요.';
   $('#login-pw').value = '';
   $('#login-pw').focus();
   renderLogin();
 });
+/* ---------- 처음 온 학생: 계정 만들기 ---------- */
+const ID_RE = /^[a-z0-9_.-]{2,20}$/;
+const PW_RE = /^\S{4,12}$/;
+let signupId = null;
+function showSignup(on) {
+  $('#login-form').hidden = on;
+  $('#signup').hidden = !on;
+  $('#login-sub').textContent = on ? '선생님이 등록한 내 이름을 찾아 계정을 만들어요.' : '내 아이디와 비밀번호를 입력하세요.';
+  if (on) renderSignupNames();
+}
+function renderSignupNames() {
+  signupId = null;
+  $('#signup-pick').hidden = false;
+  $('#signup-form').hidden = true;
+  $('#signup-msg').textContent = '';
+  const list = sortedStudents().filter(s => !s.loginId);
+  $('#signup-names').innerHTML = list.length
+    ? list.map(s => `<button type="button" data-id="${s.id}">${esc(s.name)}</button>`).join('')
+    : '<p class="muted">계정을 만들 이름이 없어요. 이미 계정이 있으면 로그인 화면에서 들어가세요.</p>';
+  $('#signup-names').querySelectorAll('button').forEach(b => b.onclick = () => {
+    signupId = b.dataset.id;
+    $('#signup-name').textContent = students[signupId]?.name || '';
+    $('#signup-pick').hidden = true;
+    $('#signup-form').hidden = false;
+    $('#su-id').value = ''; $('#su-pw').value = ''; $('#su-pw2').value = '';
+    $('#su-id').focus();
+  });
+}
+$('#btn-first').onclick = () => showSignup(true);
+$('#btn-signup-back').onclick = () => showSignup(false);
+$('#signup-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = t => { $('#signup-msg').textContent = t; };
+  const id = signupId;
+  if (!id || !students[id]) return renderSignupNames();
+  const lid = normId($('#su-id').value), pw = $('#su-pw').value.trim(), pw2 = $('#su-pw2').value.trim();
+  if (!ID_RE.test(lid)) return msg('아이디는 영어 소문자·숫자로 2~20자로 만들어 주세요.');
+  if (!PW_RE.test(pw)) return msg('비밀번호는 띄어쓰기 없이 4~12자로 만들어 주세요.');
+  if (pw !== pw2) return msg('두 비밀번호가 달라요. 다시 입력해 주세요.');
+  if (Object.entries(students).some(([k, o]) => k !== id && normId(o.loginId) === lid)) return msg('다른 친구가 이미 쓰는 아이디예요. 다른 아이디로 만들어 주세요.');
+  const pinHash = await sha256(id + ':' + pw);
+  let taken = false;
+  await db.transaction('students/' + id, st => {
+    if (!st) return st;
+    if (st.loginId) { taken = true; return; }
+    st.loginId = lid;
+    st.pinHash = pinHash;
+    return st;
+  });
+  if (taken) return msg('이 이름은 이미 계정이 만들어졌어요. 내 계정이 아니라면 선생님께 말씀드리세요.');
+  me = id;
+  sess.set('ssaki-me', me);
+  toast(`계정을 만들었어요! 아이디: ${lid}`, 3500);
+  goLobby();
+});
+
+/* ---------- 비밀번호 바꾸기 (로비) ---------- */
+$('#btn-pw-change').onclick = async () => {
+  const ok = await modal(`<h2 style="font-size:26px">비밀번호 바꾸기</h2>
+    <div class="pw-form">
+      <label>지금 비밀번호<input type="password" id="pc-old" autocomplete="current-password"></label>
+      <label>새 비밀번호 <small>4~12자</small><input type="password" id="pc-new" autocomplete="new-password"></label>
+      <label>새 비밀번호 한 번 더<input type="password" id="pc-new2" autocomplete="new-password"></label>
+    </div>`, [{ label: '취소', value: false }, { label: '바꾸기', cls: 'primary', value: true }]);
+  if (!ok) return;
+  const o = document.getElementById('pc-old').value.trim(), n = document.getElementById('pc-new').value.trim(), n2 = document.getElementById('pc-new2').value.trim();
+  if ((await sha256(me + ':' + o)) !== myData().pinHash) { toast('지금 비밀번호가 맞지 않아요.'); return; }
+  if (!PW_RE.test(n)) { toast('새 비밀번호는 띄어쓰기 없이 4~12자로 해 주세요.'); return; }
+  if (n !== n2) { toast('새 비밀번호 두 개가 달라요.'); return; }
+  await db.set(`students/${me}/pinHash`, await sha256(me + ':' + n));
+  toast('비밀번호를 바꿨어요.');
+};
+
 $('#btn-logout').onclick = logout;
 $('#go-home').onclick = () => {
   if (current === 'play' && play?.mode === 'battle') return;
@@ -976,13 +1050,19 @@ function renderTeacher() {
         <td colspan="2"><input id="e-pin" maxlength="12" placeholder="새 비밀번호(바꿀 때만)" style="width:150px"></td>
         <td><button class="btn small primary" id="e-save">저장</button> <button class="btn small" id="e-cancel">취소</button></td></tr>`;
     }
-    const lidCell = s.loginId ? esc(s.loginId) : '<span class="msg bad" style="margin:0">아이디 없음</span>';
+    const lidCell = s.loginId ? `${esc(s.loginId)} <button class="btn small" data-reset="${s.id}" title="아이디·비밀번호를 지우고 학생이 다시 만들게 함">초기화</button>` : '<span class="no-acc">아직 안 만듦</span>';
     return `<tr><td>${s.num || ''}</td><td><b>${esc(s.name)}</b></td><td>${lidCell}</td><td>${studentBadge(s.id, students, true)}</td><td>${s.points || 0}</td>
       <td>${s.wins || 0} / ${s.draws || 0} / ${s.losses || 0}</td><td>${s.practice || 0}</td>
       <td><button class="btn small" data-edit="${s.id}">수정</button> <button class="btn small danger" data-del="${s.id}">삭제</button></td></tr>`;
   }).join('') : `<tr><td colspan="8" class="muted">아직 학생이 없어요. 아래에서 추가해 주세요.</td></tr>`;
 
   $('#t-students').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editingId = b.dataset.edit; renderTeacher(); });
+  $('#t-students').querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+    const st = students[b.dataset.reset];
+    if (!(await confirmBox(`${esc(st.name)} 학생의 아이디와 비밀번호를 지울까요?<br>승점과 기록은 그대로 남고, 학생이 '처음 왔어요'에서 다시 만들면 돼요.`, '초기화'))) return;
+    await db.update('students/' + b.dataset.reset, { loginId: null, pinHash: null });
+    toast('초기화했어요.');
+  });
   $('#t-students').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     const s = students[b.dataset.del];
     if (await confirmBox(`${esc(s.name)} 학생을 명단에서 삭제할까요? 기록도 함께 지워져요.`, '삭제')) await db.remove('students/' + b.dataset.del);
@@ -997,10 +1077,11 @@ function renderTeacher() {
         points: Math.max(0, parseInt($('#e-points').value, 10) || 0),
       };
       const lid = normId($('#e-lid').value);
-      if (!ID_RE.test(lid)) { toast('아이디는 영어·숫자 2~20자로 입력해 주세요.'); return; }
+      if (lid && !ID_RE.test(lid)) { toast('아이디는 영어·숫자 2~20자로 입력해 주세요.'); return; }
       if (Object.entries(students).some(([k, o]) => k !== id && normId(o.loginId) === lid)) { toast('다른 학생이 이미 쓰는 아이디예요.'); return; }
-      upd.loginId = lid;
+      upd.loginId = lid || null;
       const pin = $('#e-pin').value.trim();
+      if (lid && !pin && !students[id].pinHash) { toast('새 아이디에는 비밀번호도 함께 정해 주세요.'); return; }
       if (pin) {
         if (!PW_RE.test(pin)) { toast('비밀번호는 띄어쓰기 없이 4~12자로 입력해 주세요.'); return; }
         upd.pinHash = await sha256(id + ':' + pin);
@@ -1013,8 +1094,6 @@ function renderTeacher() {
   loadMatches();
 }
 
-const ID_RE = /^[a-z0-9_.-]{2,20}$/;
-const PW_RE = /^\S{4,12}$/;
 $('#t-add-btn').onclick = async () => {
   const lines = $('#t-add-text').value.split('\n').map(l => l.trim()).filter(Boolean);
   const bad = [];
@@ -1024,7 +1103,13 @@ $('#t-add-btn').onclick = async () => {
   for (const line of lines) {
     // 이름 아이디 비밀번호 (이름에 띄어쓰기가 있어도 마지막 두 칸을 아이디·비밀번호로 봄)
     const parts = line.split(/[\s,]+/);
-    if (parts.length < 3) { bad.push([line, '이름 아이디 비밀번호 순서로 써 주세요']); continue; }
+    // 이름만 쓴 줄: 학생이 '처음 왔어요'에서 직접 계정을 만듦
+    const withAccount = parts.length >= 3 && ID_RE.test(normId(parts[parts.length - 2]));
+    if (!withAccount) {
+      const id = db.newKey();
+      upd[id] = { name: line, num: ++num, points: 0, wins: 0, losses: 0, draws: 0, practice: 0 };
+      continue;
+    }
     const pw = parts.pop(), lid = normId(parts.pop()), name = parts.join(' ');
     if (!ID_RE.test(lid)) { bad.push([line, '아이디는 영어·숫자 2~20자']); continue; }
     if (!PW_RE.test(pw)) { bad.push([line, '비밀번호는 띄어쓰기 없이 4~12자']); continue; }
